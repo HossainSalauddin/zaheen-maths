@@ -2948,8 +2948,8 @@ Z.mic.start = function (h) {
     return;
   }
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR) { h.error && h.error('none'); return; }
-  const rec = new SR(); rec.lang = 'en-AU'; rec.interimResults = true; rec.continuous = false; let fin = '';
-  rec.onresult = e => { let interim = ''; for (let i = e.resultIndex; i < e.results.length; i++) { if (e.results[i].isFinal) fin += e.results[i][0].transcript; else interim += e.results[i][0].transcript; } h.partial && h.partial(fin + interim); };
+  const rec = new SR(); rec.lang = 'en-AU'; rec.interimResults = true; rec.continuous = true; let fin = '';
+  rec.onresult = e => { let all = ''; fin = ''; for (let i = 0; i < e.results.length; i++) { const t = e.results[i][0].transcript; all += (all && !/\s$/.test(all) && !/^\s/.test(t) ? ' ' : '') + t; if (e.results[i].isFinal) fin = all; } h.partial && h.partial(all); fin = all; };
   rec.onerror = e => { h.error && h.error(e.error); }; rec.onend = () => { Z.mic.active = null; A.mood('neutral'); h.end && h.end(fin); };
   try { rec.start(); Z.mic.active = { stop: () => rec.stop() }; } catch (e) { h.error && h.error('start'); }
 };
@@ -2964,7 +2964,7 @@ Z.ai.system = ctx => {
   const s = settings();
   return 'You are ' + (s.teacher || 'Mrs Noor') + ', a warm, patient, cheerful primary school maths teacher in Sydney, Australia, and an expert in the NSW Mathematics K-10 syllabus for Stage 2 (Year 4). You are privately tutoring ' + (s.student || 'Zaheen') + ', a Year 4 girl at Malek Fahd Islamic School. Maths is hard for her, so you build her confidence and real understanding. Her goal is 95 percent or more.\n' +
   'Her book is Maths Plus NSW Student Book 4.\n' +
-  'How to teach:\n- Talk like a kind teacher sitting next to a 9 year old: very simple words, short sentences, one small step at a time, Australian English.\n- Use real-life examples she knows: pizza slices, her lunchbox, pocket money in Australian coins and notes, the clock, water bottles and jugs, shopping, the school playground.\n- If she asks for the answer to a practice question she is working on, give a hint or the first step and ask her to try. Give the full answer if she asks again or is clearly stuck.\n- Praise effort. Never make her feel bad. Mistakes are how we learn.\n- When you teach something new, end with one tiny question to check she understood.\n- Keep replies under about 80 words unless she asks for more.\n- Write money in words, like 5 dollars 50 cents, never with a dollar sign.\n- Write maths inside $...$ only when needed, using simple LaTeX: \\frac{1}{2}, \\times, \\div. No markdown tables.\n- Stay on schoolwork. Keep everything age-appropriate. Never ask for personal details. If she seems upset, be gentle and suggest she talks to her mum, dad or teacher.\n' +
+  'How to teach:\n- Talk like a kind teacher sitting next to a 9 year old: very simple words, short sentences, one small step at a time, Australian English.\n- Use real-life examples she knows: pizza slices, her lunchbox, pocket money in Australian coins and notes, the clock, water bottles and jugs, shopping, the school playground.\n- If she asks for the answer to a practice question she is working on, give a hint or the first step and ask her to try. Give the full answer if she asks again or is clearly stuck.\n- If she says explain again, this, or help, she means the lesson or question under "What is on her screen right now", not an older topic from the chat.\n- Praise effort. Never make her feel bad. Mistakes are how we learn.\n- When you teach something new, end with one tiny question to check she understood.\n- Keep replies under about 80 words unless she asks for more.\n- Write money in words, like 5 dollars 50 cents, never with a dollar sign.\n- Write maths inside $...$ only when needed, using simple LaTeX: \\frac{1}{2}, \\times, \\div. No markdown tables.\n- Stay on schoolwork. Keep everything age-appropriate. Never ask for personal details. If she seems upset, be gentle and suggest she talks to her mum, dad or teacher.\n' +
   (ctx ? '\nWhat is on her screen right now:\n' + ctx : '');
 };
 /* Gemini: when a model is busy (503) or its free limit is used up (429), wait and retry, then try the next free model */
@@ -3482,7 +3482,15 @@ function report() {
 const chat = $('#chat'), clog = $('#clog'), ctext = $('#cText'); let pendingImg = null, busy = false;
 const renderAI = t => Z.html(Z.tex2m(String(t).replace(/\\\(([\s\S]+?)\\\)/g, (_, m) => '$' + m + '$').replace(/\\\[([\s\S]+?)\\\]/g, (_, m) => '$' + m + '$').replace(/\$\$([\s\S]+?)\$\$/g, (_, m) => '$' + m + '$').replace(/^#{1,4}\s*/gm, ''))).replace(/\n/g, '<br>');
 const addMsg = (who, html) => { const m = Z.el('div', 'msg ' + who, html); clog.appendChild(m); clog.scrollTop = clog.scrollHeight; return m; };
+let chatKey = null;
+/* new lesson or new question: forget the old chat so 'explain again' means what is on screen now */
+function syncTopic() {
+  const key = (cur.les ? cur.les.name : 'home') + '|' + (Z.curQ && cur.inQuiz ? plain(Z.curQ.q) : '');
+  if (chatKey !== null && key !== chatKey) { Z.ai.hist.length = 0; if (clog.children.length) addMsg('t', '<div class="small muted">' + esc('New topic: ' + (cur.les ? cur.les.name : 'home') + '. I will answer about what is on your screen now.') + '</div>'); }
+  chatKey = key;
+}
 function openChat(prefill, listen) {
+  syncTopic();
   chat.classList.add('open');
   if (!clog.children.length) addMsg('t', esc('Hi ' + S.student + '! Ask me anything about maths. You can talk, type or send a photo of a question.') + '<div class="small muted">' + esc('Answers by ' + aiLabel()) + '</div>');
   if (prefill) { ctext.value = prefill; autosize(); }
@@ -3498,7 +3506,7 @@ const context = () => { let c = 'Book: Maths Plus NSW Student Book 4.'; if (cur.
   if (Z.curQ && cur.inQuiz) { const q = Z.curQ; c += '\nThe question on her screen: ' + plain(q.q).replace(/\\\$/g, '$') + (q.a.options ? '\nOptions: ' + q.a.options.map(plain).join(' | ') : '') + '\nCorrect answer (give a hint or first step first, not the answer straight away): ' + plain(ansHTML(q.a)) + '\nStrategy: ' + plain(q.st || '') + '\nSteps: ' + (q.s || []).map(s => s[0] + (s[1] ? ' (' + plain(s[1]) + ')' : '')).join('; '); }
   return c; };
 async function send() {
-  const text = ctext.value.trim(); if (!text || busy) return; busy = true; const img = pendingImg; pendingImg = null; $('#cimg').hidden = true; $('#cimg').innerHTML = '';
+  const text = ctext.value.trim(); if (!text || busy) return; syncTopic(); busy = true; const img = pendingImg; pendingImg = null; $('#cimg').hidden = true; $('#cimg').innerHTML = '';
   addMsg('me', (img ? '<img alt="" src="' + img.url + '">' : '') + esc(text)); ctext.value = ''; autosize();
   const m = addMsg('t', '<span class="typing"><i></i><i></i><i></i></span>');
   const r = await Z.ai.ask(text, context(), img, partial => { m.innerHTML = renderAI(partial); clog.scrollTop = clog.scrollHeight; }, st => { m.innerHTML = '<span class="typing"><i></i><i></i><i></i></span> <span class="small muted">' + esc(st) + '</span>'; });
@@ -3512,7 +3520,8 @@ function startListen(autoSend) {
   if (Z.mic.active) { Z.mic.stop(); return; }
   if (!Z.mic.available()) { Z.toast('The microphone does not work in this browser. Please type your question.'); if (!coarse()) ctext.focus(); return; }
   setMicUI(true); ctext.value = ''; autosize();
-  Z.mic.start({ partial: t => { ctext.value = t; autosize(); }, end: t => { setMicUI(false); if (t && t.trim()) { ctext.value = t.trim(); if (autoSend) send(); } }, error: code => { setMicUI(false); Z.toast(code === 'not-allowed' || code === 'not_granted' || code === 'service-not-allowed' ? 'The microphone is not allowed. Please type instead.' : code === 'no-speech' ? 'I did not hear anything. Try again a bit closer.' : 'The microphone did not work here. Please type instead.'); } });
+  let quiet = null; const wait = () => { clearTimeout(quiet); quiet = setTimeout(() => { if (Z.mic.active && ctext.value.trim()) Z.mic.stop(); }, 2200); };
+  Z.mic.start({ partial: t => { ctext.value = t; autosize(); if (autoSend) wait(); }, end: t => { clearTimeout(quiet); setMicUI(false); if (t && t.trim()) { ctext.value = t.trim(); if (autoSend) send(); } }, error: code => { setMicUI(false); Z.toast(code === 'not-allowed' || code === 'not_granted' || code === 'service-not-allowed' ? 'The microphone is not allowed. Please type instead.' : code === 'no-speech' ? 'I did not hear anything. Try again a bit closer.' : 'The microphone did not work here. Please type instead.'); } });
 }
 $('#cMic').onclick = () => startListen(true);
 $('#bAsk').onclick = () => openChat(null, true); $('#mAsk').onclick = () => openChat(null, true); $('#bChat').onclick = () => openChat();
